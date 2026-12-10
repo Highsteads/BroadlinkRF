@@ -1,8 +1,18 @@
 ####################
 # Broadlink RF for Indigo
 # Local-LAN RF control for Broadlink RM4 Pro devices.
-# Version: 1.6.2
+# Version: 1.6.3
 ####################
+#
+# v1.6.3 (10-12-2026, CliveS & Claude Sonnet 5.5): a send that failed after the
+# hub was handed the code (lost reply, a later repeat failing, a stop between
+# repeats) is now "Uncertain", not "Failed": the appliance may well have had
+# it. A relay keeps its on/off state, shows measuredState unknown and lets the
+# power meter settle it. Nothing is sent again. The expected state is recorded
+# before the send, so a meter check cannot flip a fresh state; a Toggle during
+# that wait goes by the meter, or is refused with no reading; an unanswered
+# command is warned about once; and a learn or scan that does not finish takes
+# the hub out of listening mode.
 #
 # v1.6.2 (07-10-2026, CliveS & Claude Opus 5.5): the hub dialog's three
 # recovery settings (Cut power after, Hold the power off for, Try at most) and
@@ -591,15 +601,9 @@ class Plugin(indigo.PluginBase):
             return
 
         if action.deviceAction == indigo.kDeviceAction.TurnOn:
-            code_name = str(dev.pluginProps.get("onCodeName", ""))
-            if self._send_from_device(dev, code_name):
-                dev.updateStateOnServer("onOffState", True)
-                self._expect(dev, True)
+            self._switch(dev, True)
         elif action.deviceAction == indigo.kDeviceAction.TurnOff:
-            code_name = str(dev.pluginProps.get("offCodeName", ""))
-            if self._send_from_device(dev, code_name):
-                dev.updateStateOnServer("onOffState", False)
-                self._expect(dev, False)
+            self._switch(dev, False)
         elif action.deviceAction == indigo.kDeviceAction.Toggle:
             # Indigo does NOT resolve a toggle into TurnOn/TurnOff — it passes
             # kDeviceAction.Toggle straight through, and a plugin that does not
@@ -614,12 +618,9 @@ class Plugin(indigo.PluginBase):
             # what was last transmitted -- a belief, not a reading -- and a
             # toggle after a handset press goes the wrong way. Use the explicit
             # Turn On / Turn Off actions when you need to ASSERT a state.
-            turning_on = not dev.onState
-            code_name  = str(dev.pluginProps.get(
-                "onCodeName" if turning_on else "offCodeName", ""))
-            if self._send_from_device(dev, code_name):
-                dev.updateStateOnServer("onOffState", turning_on)
-                self._expect(dev, turning_on)
+            turning_on = self._toggle_target(dev)
+            if turning_on is not None:
+                self._switch(dev, turning_on)
         elif action.deviceAction == indigo.kUniversalAction.RequestStatus:
             if self._feedback_config(dev) is None:
                 self._update_states(dev, lastResult="RF devices do not report state; last command retained")
@@ -704,18 +705,83 @@ class Plugin(indigo.PluginBase):
                 relays.discard(relay_id)
             self._pending.pop(relay_id, None)
 
+    def _toggle_target(self, dev):
+        """Which way a Toggle should go, or None to refuse it."""
+        cfg = self._feedback_config(dev)
+        with self._feedback_lock:
+            waiting = dev.id in self._pending
+        if cfg is None or not waiting:
+            return not dev.onState
+        # A command is still unanswered, so onOffState may only be what was
+        # asked for. Go by the meter, or not at all.
+        watts, _meter, why = self._read_meter(cfg)
+        if watts is None:
+            self.logger.warning(
+                "'%s' was not toggled: the last command is still waiting to be confirmed "
+                "and %s. Use Turn On or Turn Off.", dev.name, why)
+            return None
+        return watts < cfg["on_watts"]
+
+    def _switch(self, dev, turning_on):
+        """Send the On or Off code and record what can honestly be said afterwards."""
+        code_name = str(dev.pluginProps.get("onCodeName" if turning_on else "offCodeName", ""))
+        # Recorded BEFORE the send, so a meter check running while the code is
+        # going out cannot flip the state.
+        pending, older = self._expect(dev, turning_on)
+        try:
+            result = self._send_from_device(dev, code_name)
+        finally:
+            if pending is not None:
+                pending["sending"] = False
+
+        if result is False:                    # nothing was transmitted
+            if pending is not None:
+                with self._feedback_lock:
+                    if self._pending.get(dev.id) is pending:
+                        self._pending.pop(dev.id)
+                        if older is not None:
+                            self._pending[dev.id] = older
+                fresh = self._refetch(dev) or dev
+                if str(fresh.states.get("feedbackStatus", "")).startswith("Waiting"):
+                    self._apply_reading(fresh)
+            return
+
+        if result:
+            dev.updateStateOnServer("onOffState", turning_on)
+        if pending is None:
+            return
+        cfg = self._feedback_config(dev)
+        pending["sent"] = self._monotonic()
+        pending["deadline"] = pending["sent"] + cfg["timeout"]
+        if result:
+            self._apply_reading(self._refetch(dev) or dev)
+        else:
+            # May have been sent. Leave measuredState unknown until the meter
+            # next speaks, rather than answering with an old reading.
+            self._update_states(dev, feedbackStatus="Waiting for %s" % ("on" if turning_on else "off"))
+
     def _expect(self, dev, expected_on):
-        """Record a sent command, so the meter's answer can confirm or refute it."""
+        """Record a command about to be sent, so the meter can confirm or refute it.
+
+        Returns (the new record, the one it replaced); both None with no meter.
+        """
         cfg = self._feedback_config(dev)
         if cfg is None:
-            return
+            return None, None
+        now = self._monotonic()
+        pending = {
+            "on": bool(expected_on),
+            "sent": now,
+            "deadline": now + cfg["timeout"],
+            "sending": True,
+            # measuredState before the send: an uncertain send writes "unknown"
+            # there, which must not read as the meter having been lost.
+            "was": str(dev.states.get("measuredState", "") or ""),
+        }
         with self._feedback_lock:
-            self._pending[dev.id] = {
-                "on": bool(expected_on),
-                "sent": self._monotonic(),
-                "deadline": self._monotonic() + cfg["timeout"],
-            }
-        self._apply_reading(self._refetch(dev) or dev)
+            older = self._pending.get(dev.id)
+            self._pending[dev.id] = pending
+        return pending, older
 
     def _feedback_pass(self):
         """Time out unanswered commands, and notice a meter that has gone quiet."""
@@ -763,6 +829,9 @@ class Plugin(indigo.PluginBase):
         previous = str(relay.states.get("measuredState", "") or "")
         with self._feedback_lock:
             pending = self._pending.get(relay.id)
+            if pending is not None and previous == "unknown" and pending.get("was") in ("on", "off"):
+                previous = pending.pop("was")
+        sending = pending is not None and pending.get("sending", False)
 
         if watts is None:
             updates = {"measuredState": "unknown", "feedbackStatus": "No reading"}
@@ -772,9 +841,8 @@ class Plugin(indigo.PluginBase):
                 self.logger.warning(
                     "'%s' can no longer read its power meter: %s. Until it can, its state "
                     "is only the last code sent.", relay.name, why)
-            if pending and self._monotonic() >= pending["deadline"]:
-                with self._feedback_lock:
-                    self._pending.pop(relay.id, None)
+            if pending and not sending and self._monotonic() >= pending["deadline"]:
+                self._claim_pending(relay.id, pending)
             self._write_changed(relay, updates)
             return
 
@@ -793,16 +861,18 @@ class Plugin(indigo.PluginBase):
 
         if pending is not None:
             wanted = "on" if pending["on"] else "off"
-            if is_on == pending["on"]:
-                with self._feedback_lock:
-                    self._pending.pop(relay.id, None)
+            if sending:
+                updates["feedbackStatus"] = f"Waiting for {wanted}"
+            elif is_on == pending["on"]:
+                if not self._claim_pending(relay.id, pending):
+                    return
                 updates["feedbackStatus"] = f"{word.capitalize()} (measured)"
                 updates["onOffState"] = is_on
                 self.logger.debug("'%s' confirmed %s after %d seconds: %s.", relay.name, word,
                                   int(self._monotonic() - pending["sent"]), reading)
             elif self._monotonic() >= pending["deadline"]:
-                with self._feedback_lock:
-                    self._pending.pop(relay.id, None)
+                if not self._claim_pending(relay.id, pending):
+                    return
                 updates["feedbackStatus"] = f"Did not turn {wanted}"
                 updates["onOffState"] = is_on
                 self.logger.warning(
@@ -835,6 +905,14 @@ class Plugin(indigo.PluginBase):
                 self.logger.info("'%s' has dropped to %s, below its %s heavy-load line.",
                                  relay.name, self._fmt_watts(watts), self._fmt_watts(cfg["heavy"]))
         self._write_changed(relay, updates)
+
+    def _claim_pending(self, relay_id, pending):
+        """Remove this command if it is still the one waiting. True for one caller only."""
+        with self._feedback_lock:
+            if self._pending.get(relay_id) is not pending:
+                return False
+            del self._pending[relay_id]
+            return True
 
     def _write_changed(self, dev, updates):
         """Write only the states whose value differs, so a meter reporting every
@@ -1095,11 +1173,13 @@ class Plugin(indigo.PluginBase):
             self._update_states(target_dev or hub, lastResult="Failed", lastError=message)
             return False
 
+        transmitted = False
         try:
             packet = bytes.fromhex(packet_hex)
             broadlink_device = self._connect(hub)
             count = repeat or self._hub_repeat(hub)
             for index in range(max(1, count)):
+                transmitted = True      # from here the appliance may have had it
                 broadlink_device.send_data(packet)
                 if index + 1 < count:
                     self.sleep(0.20)
@@ -1130,13 +1210,34 @@ class Plugin(indigo.PluginBase):
             self.logger.info("Sent Broadlink RF code '%s' at %s MHz (%d repeat(s))",
                              code_name, entry.get("frequency", "unknown"), count)
             return True
+        except self.StopThread:
+            if transmitted:
+                self._record_uncertain(hub, target_dev, code_name, "the plugin was stopped part way")
+            raise
         except Exception as exc:
             message = f"{type(exc).__name__}: {exc}"
+            if transmitted:
+                self._record_uncertain(hub, target_dev, code_name, message, hub_fault=True)
+                return None             # neither sent nor failed; never retried
             self.logger.error("Broadlink RF send failed for '%s': %s", code_name, message)
             self._update_states(hub, connectionState="Error", lastResult="Failed", lastError=message)
             if target_dev is not None and target_dev.id != hub.id:
                 self._update_states(target_dev, lastResult="Failed", lastError=message)
             return False
+
+    def _record_uncertain(self, hub, target_dev, code_name, reason, hub_fault=False):
+        """The hub was handed the code and then something went wrong."""
+        message = f"'{code_name}' may have been sent: {reason}"
+        self.logger.error("Broadlink RF code %s. It has not been sent again.", message)
+        updates = {"lastResult": "Uncertain", "lastError": message}
+        if hub_fault:
+            self._update_states(hub, connectionState="Error", **updates)
+        else:
+            self._update_states(hub, **updates)
+        if target_dev is not None and target_dev.id != hub.id:
+            if target_dev.deviceTypeId == "rfRelay":
+                updates["measuredState"] = "unknown"
+            self._update_states(target_dev, **updates)
 
     def _start_learning(self, hub, code_name, frequency, target_dev=None):
         code_name = str(code_name).strip()
@@ -1160,9 +1261,11 @@ class Plugin(indigo.PluginBase):
 
     def _learn_worker(self, hub, code_name, frequency, target_dev):
         with self._learn_lock:
+            device, listening = None, False
             try:
                 device = self._connect(hub)
                 if frequency <= 0:
+                    listening = True
                     device.sweep_frequency()
                     self.logger.info("RF frequency scan started. Hold the remote button near the RM4 Pro.")
                     deadline = self._monotonic() + 30
@@ -1177,6 +1280,7 @@ class Plugin(indigo.PluginBase):
                         return
                     self.logger.info("RF frequency found: %.3f MHz", frequency)
 
+                listening = True
                 device.find_rf_packet(frequency)
                 self._update_states(hub, connectionState="Learning", configuredFrequency=frequency)
                 self.logger.info(
@@ -1193,6 +1297,7 @@ class Plugin(indigo.PluginBase):
                         continue
                     if candidate and len(candidate) >= 20:
                         packet = bytes(candidate)
+                        listening = False
                         break
                 if packet is None:
                     self.logger.error("RF learning timed out; no usable packet was captured")
@@ -1236,6 +1341,9 @@ class Plugin(indigo.PluginBase):
             except Exception as exc:
                 self.logger.exception("Broadlink RF learning failed: %s", exc)
                 self._update_states(hub, connectionState="Error", lastResult="Learn failed", lastError=str(exc))
+            finally:
+                if listening:
+                    self._cancel_listening(device)
 
     def _start_scan(self, hub):
         if self._learn_lock.locked():
@@ -1245,8 +1353,10 @@ class Plugin(indigo.PluginBase):
 
     def _scan_worker(self, hub):
         with self._learn_lock:
+            device, listening = None, False
             try:
                 device = self._connect(hub)
+                listening = True
                 device.sweep_frequency()
                 self.logger.info("RF frequency scan started. Hold a remote button near the RM4 Pro.")
                 deadline = self._monotonic() + 30
@@ -1254,6 +1364,7 @@ class Plugin(indigo.PluginBase):
                     self.sleep(1)
                     found, frequency = device.check_frequency()
                     if found:
+                        listening = False
                         self._update_states(hub, configuredFrequency=float(frequency), lastResult="Frequency found")
                         self.logger.info("RF frequency found: %.3f MHz", frequency)
                         return
@@ -1261,6 +1372,16 @@ class Plugin(indigo.PluginBase):
                 self._update_states(hub, lastResult="Frequency scan timed out")
             except Exception as exc:
                 self.logger.exception("Broadlink RF frequency scan failed: %s", exc)
+            finally:
+                if listening:
+                    self._cancel_listening(device)
+
+    def _cancel_listening(self, device):
+        """Take the hub out of sweep or learn mode after a capture that did not finish."""
+        try:
+            device.cancel_sweep_frequency()
+        except Exception as exc:
+            self.logger.debug("Could not cancel the RF sweep: %s", exc)
 
     # ------------------------------------------------------------------
     # Storage, connection and state helpers

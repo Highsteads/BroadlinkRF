@@ -7,6 +7,14 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.6.3 — 10 December 2026
+
+- **A new result, Uncertain.** If the hub was handed a button and then the reply was lost, a later repeat failed or the plugin was stopped part way, **Last Result** says **Uncertain**, not **Failed**: the appliance may well have had it. The relay keeps the on or off it had, **Measured State** shows **unknown**, and a power meter, if there is one, settles it. The button is never sent again by itself.
+- A meter check made while a button is going out can no longer flip the relay's state.
+- A **Toggle** made while the last command is still waiting for the meter goes by the reading, and is refused with a line in the log if there is no reading.
+- "It has not responded" is logged once, not twice, when two checks fall together.
+- A learn or frequency scan that times out now takes the hub out of listening mode.
+
 ## 1.6.2 — 7 October 2026
 
 - **The hub's watchdog settings now always show.** **Cut power after**, **Hold the power off for** and **Try at most** were meant to appear once you picked a plug in **Power-cycle using**. Indigo showed them only while it was on **None**, when they do nothing, and hid them as soon as you chose a plug. They still apply only when a plug is chosen, and the dialog now says so. Nothing you saved changes.

@@ -31,7 +31,7 @@ Its other states:
 | **RF Frequency** | The frequency in MHz from the hub's settings, or the one found by the last frequency scan or learn. |
 | **Stored RF Code Count** | How many buttons the RF code store holds. |
 | **Last Command** | The name of the last button sent through this hub, or the one last learned. |
-| **Last Result** | What happened last, such as **Sent**, **Failed**, **Learned**, **Learn timed out** or **Diagnosis complete**. |
+| **Last Result** | What happened last, such as **Sent**, **Failed**, **Uncertain**, **Learned**, **Learn timed out** or **Diagnosis complete**. |
 | **Last Error** | Why the last attempt failed. It is empty after a success. |
 | **Last Sent At** | The date and time the hub last sent a button, such as `2026-09-21 19:05:10`. |
 | **Sent Count** | How many buttons this hub has sent. |
@@ -62,7 +62,7 @@ Its states:
 |---|---|
 | **On / Off** | Whether the appliance is on or off — from the meter if it has one, otherwise the last button pressed. |
 | **Last Command** | The name of the last button sent. |
-| **Last Result** | **Ready** when the plugin starts, then **Sent** or **Failed** after each press. |
+| **Last Result** | **Ready** when the plugin starts, then **Sent**, **Failed** or **Uncertain** (the hub was handed the button but something then went wrong) after each press. |
 | **Last Error** | Why the last press failed. It is empty after a success. |
 | **Last Sent At** | The date and time of the last press. |
 | **Sent Count** | How many presses this device has sent. |
@@ -81,13 +81,13 @@ Its states:
 | **No reading** | The meter cannot be read — see below. |
 | **Not configured** | The device has no power meter. |
 
-The plugin stops trusting the meter if the meter is deleted, disabled in Indigo, in error, or has not reported for 15 minutes. The log says so once, **Measured State** becomes **unknown**, and the device goes back to showing the last button pressed until the reading returns, when the log says so again.
+The plugin stops trusting the meter if the meter is deleted, disabled in Indigo, in error, or has not reported for 15 minutes. The log says so once, **Measured State** becomes **unknown**, and the device goes back to showing the last button known to have been sent until the reading returns, when the log says so again.
 
 ## Broadlink RF Command
 
 For a single button that is not an on or an off. It holds one learned button, and you press it with the **Send RF Command** action — see [Actions and triggers](actions-and-triggers.md).
 
-The device list shows its **Last Result** — **Ready** when the plugin starts, then **Sent** or **Failed** after each press.
+The device list shows its **Last Result** — **Ready** when the plugin starts, then **Sent**, **Failed** or **Uncertain** (the hub was handed the button but something then went wrong) after each press.
 
 | Shown as | What it means |
 |---|---|

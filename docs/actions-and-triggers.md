@@ -9,9 +9,9 @@ nav_order: 6
 
 A **Broadlink RF Relay** answers Indigo's standard **Turn On**, **Turn Off** and **Toggle**, wherever you use them — a control page, a schedule, a trigger or an action group. Each one presses the relay's on or off button.
 
-If the press fails — the hub cannot be reached, say — the relay does not change, its **Last Result** shows **Failed**, and the Event Log says why.
+If the press fails — the hub cannot be reached, say — the relay does not change, its **Last Result** shows **Failed**, and the Event Log says why. If the hub was handed the button before things went wrong, **Last Result** shows **Uncertain** instead, because the appliance may have had it. The relay still does not change unless a power meter shows that the appliance did, and nothing is sent again by itself.
 
-Without a power meter, **Toggle** goes by the last button pressed, so after someone has used the appliance's own remote it can go the wrong way. Use **Turn On** or **Turn Off** in schedules and triggers where it matters which way it goes. With a power meter, **Toggle** goes by the reading.
+Without a power meter, **Toggle** goes by the last button pressed, so after someone has used the appliance's own remote it can go the wrong way. Use **Turn On** or **Turn Off** in schedules and triggers where it matters which way it goes. With a power meter, **Toggle** goes by the reading. If the last command is still waiting to be confirmed and there is no reading, the **Toggle** is refused and the log says so.
 
 **Send Status Request** re-reads the power meter there and then, and writes the result to the Event Log. A relay without a meter has nothing to ask, so it keeps its last state.
 

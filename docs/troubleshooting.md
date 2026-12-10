@@ -27,6 +27,7 @@ Look at the device's **Last Result** and **Last Error**, and at the Event Log.
 
 - **Last Result says Sent** — the hub sent the button, but the appliance did not act on it. Move the hub closer to the appliance, or raise **Repeat override** on the device so the button is sent more times. If it never works, learn the button again.
 - **The log says the send failed** — the hub could not be reached. See the first section above.
+- **Last Result says Uncertain** — the hub was handed the button but did not finish cleanly, so the appliance may or may not have acted. Have a look at the appliance (or its power meter) before pressing again.
 - **The log says there is no stored RF code of that name** — the button is not in the code store any more, or the device is reading a different file. Open the device and choose the button again, or learn it again.
 - **The log says no RM4 Pro is selected** — open the device and choose the hub in **RM4 Pro**.
 

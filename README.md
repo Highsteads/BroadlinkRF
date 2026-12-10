@@ -2,7 +2,7 @@
 
 **Press the buttons on your appliances' radio remotes from Indigo, through a Broadlink RM4 Pro on your home network.**
 
-**Version:** 1.6.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.1 or later and a Broadlink RM4 Pro
+**Version:** 1.6.3 | **Author:** CliveS & Claude | **Needs:** Indigo 2025.1 or later and a Broadlink RM4 Pro
 
 **[Read the full guide](https://highsteads.github.io/BroadlinkRF/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -47,6 +47,8 @@ The first time the plugin starts, Indigo downloads the `broadlink` software it n
 The [full guide](https://highsteads.github.io/BroadlinkRF/) goes through each step, explains every setting, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.6.3** — If the hub was handed a button and then something went wrong, **Last Result** now says **Uncertain** instead of **Failed**, because the appliance may well have had it. Nothing is sent again, and a power meter, if the relay has one, settles which way it is.
 
 **v1.6.2** — The hub's watchdog settings **Cut power after**, **Hold the power off for** and **Try at most** now always show. They were meant to appear once you picked a plug in **Power-cycle using**, but Indigo showed them only while it was on **None** and hid them as soon as you chose a plug. They still apply only when a plug is chosen, and the dialog now says so.
 
